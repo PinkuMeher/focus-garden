@@ -6,7 +6,7 @@ import 'package:sensors_plus/sensors_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vibration/vibration.dart';
 
-/// Focus Garden: a study timer that grows a plant while you focus.
+/// Focus Garden v1.1: a study timer that grows a plant while you focus.
 /// One Flutter codebase for Android and iPhone.
 ///
 /// Pick a session, plant the seed, keep the app open (bonus: phone
@@ -46,6 +46,21 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
     with WidgetsBindingObserver {
   static const _plants = ['🌱', '🌿', '🌷', '🌻', '🌸', '🌼', '🪴', '🌺'];
   static const _presets = [15, 25, 45, 60];
+  // name, emoji, petal colour, plants needed to unlock
+  static const _species = [
+    ('Sprout', '🌱', Color(0xFFF48FB1), 0),
+    ('Sunflower', '🌻', Color(0xFFFFD54F), 3),
+    ('Cherry', '🌸', Color(0xFFF8BBD0), 7),
+    ('Hibiscus', '🌺', Color(0xFFE57373), 14),
+    ('Lotus', '🪷', Color(0xFFBA68C8), 25),
+  ];
+  static const _quotes = [
+    'Small steps every day grow big gardens 🌿',
+    'Focus is a muscle. You are training it now 💪',
+    'One session at a time. You have got this 🌞',
+    'Future you says thanks for this session 🙏',
+    'Distractions are weeds. Keep growing 🌻',
+  ];
 
   SharedPreferences? _prefs;
   StreamSubscription<AccelerometerEvent>? _accelSub;
@@ -62,13 +77,21 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
   DateTime? _lastTick;
   String _status = 'Pick a time, plant a seed, and focus. '
       'Leaving the app wilts your plant.';
+  int _speciesIndex = 0;
+  bool _isBreak = false;
+  final TextEditingController _taskController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SharedPreferences.getInstance().then((prefs) {
-      if (mounted) setState(() => _prefs = prefs);
+      if (mounted) {
+        setState(() {
+          _prefs = prefs;
+          _speciesIndex = prefs.getInt('species') ?? 0;
+        });
+      }
     });
     _accelSub = accelerometerEventStream(
       samplingPeriod: SensorInterval.uiInterval,
@@ -86,6 +109,7 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
     WidgetsBinding.instance.removeObserver(this);
     _accelSub?.cancel();
     _ticker?.cancel();
+    _taskController.dispose();
     super.dispose();
   }
 
@@ -123,6 +147,7 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
       return;
     }
     setState(() {
+      _isBreak = false;
       _selectedMinutes = minutes;
       _total = Duration(minutes: minutes);
       _remaining = _total;
@@ -131,6 +156,31 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
       _status = 'Pick a time, plant a seed, and focus. '
           'Leaving the app wilts your plant.';
     });
+  }
+
+  void _selectCustom(double minutes) {
+    if (_running) return;
+    final value = minutes.round();
+    setState(() {
+      _selectedMinutes = value;
+      _total = Duration(minutes: value);
+      _remaining = _total;
+      _isBreak = false;
+    });
+  }
+
+  void _startBreak() {
+    if (_running) return;
+    setState(() {
+      _isBreak = true;
+      _selectedMinutes = 5;
+      _total = const Duration(minutes: 5);
+      _remaining = _total;
+      _distractions = 0;
+      _deepFocus = Duration.zero;
+      _status = 'Break time ☕ Rest your eyes, stretch, drink water.';
+    });
+    _toggle();
   }
 
   void _toggle() {
@@ -178,6 +228,21 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
   Future<void> _finish() async {
     _ticker?.cancel();
     final prefs = _prefs;
+    if (_isBreak) {
+      if (await Vibration.hasVibrator()) {
+        Vibration.vibrate(pattern: [0, 200, 100, 200]);
+      }
+      if (!mounted) return;
+      setState(() {
+        _running = false;
+        _isBreak = false;
+        _selectedMinutes = 25;
+        _total = const Duration(minutes: 25);
+        _remaining = _total;
+        _status = 'Break over! Ready to grow another plant? 🌱';
+      });
+      return;
+    }
     if (prefs != null) {
       final today = _dayString(DateTime.now());
       final yesterday =
@@ -194,6 +259,10 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
           (prefs.getInt('deep_minutes') ?? 0) + _deepFocus.inMinutes);
       await prefs.setInt('streak', newStreak);
       await prefs.setString('last_day', today);
+      await prefs.setInt('day_$today',
+          (prefs.getInt('day_$today') ?? 0) + _selectedMinutes);
+      await prefs.setInt('sessions_today',
+          lastDay == today ? (prefs.getInt('sessions_today') ?? 0) + 1 : 1);
     }
     if (await Vibration.hasVibrator()) {
       Vibration.vibrate(pattern: [0, 150, 100, 150, 100, 300]);
@@ -206,6 +275,19 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
       _deepFocus = Duration.zero;
       _status = 'Session complete! A new plant joined your garden 🎉';
     });
+  }
+
+  String get _quote =>
+      _quotes[DateTime.now().day % _quotes.length];
+
+  List<int> get _weekMinutes {
+    final prefs = _prefs;
+    return [
+      for (var i = 6; i >= 0; i--)
+        prefs?.getInt(
+                'day_${_dayString(DateTime.now().subtract(Duration(days: i)))}') ??
+            0,
+    ];
   }
 
   String _dayString(DateTime date) =>
@@ -226,12 +308,13 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
 
     return Scaffold(
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
+          child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             children: [
               const Text('🌱 Focus Garden',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
               const Text('Grow a plant. Grow your focus.',
                   style: TextStyle(color: Colors.white60)),
               const SizedBox(height: 12),
@@ -249,8 +332,62 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Expanded(
+              if (!_running) ...[
+                Row(
+                  children: [
+                    const Text('Custom'),
+                    Expanded(
+                      child: Slider(
+                        value: _selectedMinutes.toDouble().clamp(5, 120),
+                        min: 5,
+                        max: 120,
+                        divisions: 23,
+                        label: '$_selectedMinutes min',
+                        onChanged: _selectCustom,
+                      ),
+                    ),
+                    Text('$_selectedMinutes min'),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: TextField(
+                    controller: _taskController,
+                    textAlign: TextAlign.center,
+                    decoration: const InputDecoration(
+                      hintText: 'What are you focusing on? (optional)',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _species.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            label: Text(
+                                '${_species[i].$2} ${_species[i].$1}'
+                                '${plants < _species[i].$4 ? ' 🔒${_species[i].$4}' : ''}'),
+                            selected: _speciesIndex == i,
+                            onSelected: plants < _species[i].$4
+                                ? null
+                                : (_) {
+                                    setState(() => _speciesIndex = i);
+                                    _prefs?.setInt('species', i);
+                                  },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 300,
                 child: Container(
                   width: double.infinity,
                   decoration: BoxDecoration(
@@ -262,6 +399,7 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
                       progress: _progress,
                       wilted: _distractions > 0 && _running,
                       deepFocus: _faceDown && _running,
+                      petalColor: _species[_speciesIndex].$3,
                     ),
                   ),
                 ),
@@ -270,7 +408,7 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
               Text(
                 timer,
                 style: const TextStyle(
-                    fontSize: 44,
+                    fontSize: 38,
                     color: Color(0xFF7ED382),
                     fontWeight: FontWeight.w600),
               ),
@@ -278,10 +416,10 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
                 padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
                 child: Text(
                   _running
-                      ? (_faceDown
-                          ? 'Deep focus: phone face-down 🌙'
-                          : 'Growing… put the phone face-down for deep focus')
-                      : _status,
+                      ? '${_taskController.text.isEmpty ? '' : '${_taskController.text} · '}'
+                          '${(_progress * 100).toStringAsFixed(0)}% grown · '
+                          '${_faceDown ? 'Deep focus 🌙' : 'phone face-down = deep focus'}'
+                      : '$_status\n$_quote',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white60),
                 ),
@@ -302,14 +440,21 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
                     onPressed: _reset,
                     child: const Text('Reset'),
                   ),
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    onPressed: _running ? null : _startBreak,
+                    child: const Text('☕ 5-min break'),
+                  ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
               Text(
                 '🔥 $streak-day streak · 🌿 $plants plants · '
                 '⏱ $totalMinutes focus min · 🌙 $deepMinutes deep min',
                 textAlign: TextAlign.center,
               ),
+              const SizedBox(height: 8),
+              _WeekChart(minutes: _weekMinutes),
               const SizedBox(height: 6),
               Text(
                 plants == 0
@@ -327,6 +472,7 @@ class _FocusGardenHomeState extends State<FocusGardenHome>
               ),
             ],
           ),
+          ),
         ),
       ),
     );
@@ -339,11 +485,13 @@ class _PlantPainter extends CustomPainter {
     required this.progress,
     required this.wilted,
     required this.deepFocus,
+    required this.petalColor,
   });
 
   final double progress;
   final bool wilted;
   final bool deepFocus;
+  final Color petalColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -406,7 +554,7 @@ class _PlantPainter extends CustomPainter {
     // Flower blooms near the end of the session.
     if (growth > 0.8) {
       final bloom = (growth - 0.8) / 0.2;
-      final petalPaint = Paint()..color = const Color(0xFFF48FB1);
+      final petalPaint = Paint()..color = petalColor;
       for (var i = 0; i < 6; i++) {
         final angle = i * 60 * math.pi / 180;
         canvas.drawCircle(
@@ -429,5 +577,62 @@ class _PlantPainter extends CustomPainter {
   bool shouldRepaint(_PlantPainter old) =>
       old.progress != progress ||
       old.wilted != wilted ||
-      old.deepFocus != deepFocus;
+      old.deepFocus != deepFocus ||
+      old.petalColor != petalColor;
+}
+
+
+/// Last 7 days of focus minutes as a tiny bar chart.
+class _WeekChart extends StatelessWidget {
+  const _WeekChart({required this.minutes});
+
+  final List<int> minutes;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxValue = minutes.fold(1, math.max);
+    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    final today = DateTime.now();
+    return Column(
+      children: [
+        const Text('Last 7 days',
+            style: TextStyle(color: Colors.white60, fontSize: 12)),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (var i = 0; i < 7; i++)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5),
+                child: Column(
+                  children: [
+                    Text('${minutes[i]}',
+                        style: const TextStyle(fontSize: 10)),
+                    Container(
+                      width: 22,
+                      height: 6 + 28 * minutes[i] / maxValue,
+                      decoration: BoxDecoration(
+                        color: i == 6
+                            ? const Color(0xFF7ED382)
+                            : const Color(0xFF3D5A45),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                    ),
+                    Text(
+                      dayNames[today
+                              .subtract(Duration(days: 6 - i))
+                              .weekday -
+                          1],
+                      style: const TextStyle(
+                          fontSize: 10, color: Colors.white60),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
 }

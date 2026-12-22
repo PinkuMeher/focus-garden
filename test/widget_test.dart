@@ -5,6 +5,6 @@ void main() {
   testWidgets('Focus Garden shows the timer', (tester) async {
     await tester.pumpWidget(const FocusGardenApp());
     expect(find.text('🌱 Focus Garden'), findsOneWidget);
-    expect(find.text('25 min'), findsOneWidget);
+    expect(find.text('25 min'), findsWidgets);
   });
 }

@@ -60,6 +60,14 @@ flutter build ios      # iPhone (needs a Mac with Xcode - Apple's rule)
 - Persisting streaks correctly across days
 - Procedural drawing: one plant, infinite growth stages
 
+## What's new in v1.1
+
+- ⏱ Custom session length (5–120 min slider) + task name
+- 🌻 Unlockable plant species as your garden grows
+- ☕ 5-minute break timer after a session
+- 📊 Last-7-days focus chart
+- 💬 Daily motivation quote and % grown while focusing
+
 ## Roadmap
 
 - [ ] Different seeds unlock as your streak grows
